@@ -166,6 +166,11 @@ func (c *Client) do(ctx context.Context, method, path string, form url.Values, o
 
 		resp, err := c.HTTPClient.Do(req)
 		if err != nil {
+			// The error holds the full URL, user token included.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				uerr.URL = c.BaseURL + redact(path)
+			}
 			return err
 		}
 		data, err := io.ReadAll(resp.Body)
