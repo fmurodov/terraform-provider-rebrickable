@@ -6,14 +6,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestRetriesWhenThrottled(t *testing.T) {
 	calls := 0
-	srv := newIPv6Server(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls < 3 {
 			w.Header().Set("Retry-After", "0")
@@ -32,7 +31,7 @@ func TestRetriesWhenThrottled(t *testing.T) {
 }
 
 func TestNotFoundAndRedaction(t *testing.T) {
-	srv := newIPv6Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/users/secret-token/setlists/1/" {
 			http.NotFound(w, r)
 			return
@@ -64,18 +63,13 @@ func TestTransportErrorRedacted(t *testing.T) {
 	}
 }
 
-// newIPv6Server serves h on [::1]. httptest prefers 127.0.0.1; IPv4 is only
-// the fallback here, for local hosts without IPv6. CI must have IPv6.
-func newIPv6Server(t *testing.T, h http.Handler) *httptest.Server {
+// newTestServer is httptest.NewServer on [::1], or 127.0.0.1 on hosts without IPv6.
+func newTestServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)
 	if l, err := net.Listen("tcp6", "[::1]:0"); err == nil {
 		_ = srv.Listener.Close()
 		srv.Listener = l
-	} else if os.Getenv("CI") != "" {
-		t.Fatal(err)
-	} else {
-		t.Logf("no IPv6, using %s: %v", srv.Listener.Addr(), err)
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)

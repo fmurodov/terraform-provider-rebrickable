@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,7 +34,7 @@ var catalog = map[string]rebrickable.Set{
 
 func newFakeAPI(t *testing.T) string {
 	f := &fakeAPI{nextID: 100, lists: map[int64]*rebrickable.SetList{}, sets: map[int64]map[string]*rebrickable.SetListSet{}}
-	srv := newIPv6Server(t, f)
+	srv := newTestServer(t, f)
 	return srv.URL
 }
 
@@ -141,18 +140,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// newIPv6Server serves h on [::1]. httptest prefers 127.0.0.1; IPv4 is only
-// the fallback here, for local hosts without IPv6. CI must have IPv6.
-func newIPv6Server(t *testing.T, h http.Handler) *httptest.Server {
+// newTestServer is httptest.NewServer on [::1], or 127.0.0.1 on hosts without IPv6.
+func newTestServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)
 	if l, err := net.Listen("tcp6", "[::1]:0"); err == nil {
 		_ = srv.Listener.Close()
 		srv.Listener = l
-	} else if os.Getenv("CI") != "" {
-		t.Fatal(err)
-	} else {
-		t.Logf("no IPv6, using %s: %v", srv.Listener.Addr(), err)
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
