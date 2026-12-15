@@ -54,8 +54,13 @@ func TestNotFoundAndRedaction(t *testing.T) {
 }
 
 func TestTransportErrorRedacted(t *testing.T) {
+	// A server that was just closed refuses the connection, on whichever
+	// loopback (IPv4 or IPv6) the host has.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+
 	c := New("k", "test")
-	c.BaseURL = "http://127.0.0.1:1"
+	c.BaseURL = srv.URL
 	c.UserToken = "secret-token"
 
 	_, err := c.GetSetList(context.Background(), 1)
