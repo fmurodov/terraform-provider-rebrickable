@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -103,5 +104,21 @@ resource "rebrickable_set_list_set" "loader" {
 				ImportStateVerify: true,
 			},
 		},
+	})
+}
+
+func TestQuantityAtLeastOne(t *testing.T) {
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(t),
+		Steps: []resource.TestStep{{
+			Config: providerConfig + `
+resource "rebrickable_set_list_set" "loader" {
+  list_id  = 101
+  set_num  = "42116-1"
+  quantity = 0
+}
+`,
+			ExpectError: regexp.MustCompile(`at least 1`),
+		}},
 	})
 }
