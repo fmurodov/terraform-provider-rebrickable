@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +49,17 @@ func TestNotFoundAndRedaction(t *testing.T) {
 	}
 	_, err := c.GetSetList(context.Background(), 2)
 	if err == nil || err.Error() != "GET /users/***/setlists/2/: 500 Internal Server Error: boom" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestTransportErrorRedacted(t *testing.T) {
+	c := New("k", "test")
+	c.BaseURL = "http://127.0.0.1:1"
+	c.UserToken = "secret-token"
+
+	_, err := c.GetSetList(context.Background(), 1)
+	if err == nil || strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
