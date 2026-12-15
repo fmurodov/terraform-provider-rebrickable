@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -33,8 +34,7 @@ var catalog = map[string]rebrickable.Set{
 
 func newFakeAPI(t *testing.T) string {
 	f := &fakeAPI{nextID: 100, lists: map[int64]*rebrickable.SetList{}, sets: map[int64]map[string]*rebrickable.SetListSet{}}
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
+	srv := newTestServer(t, f)
 	return srv.URL
 }
 
@@ -138,4 +138,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// newTestServer is httptest.NewServer on [::1], or 127.0.0.1 on hosts without IPv6.
+func newTestServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	if l, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		_ = srv.Listener.Close()
+		srv.Listener = l
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv
 }
