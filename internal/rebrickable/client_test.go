@@ -54,8 +54,7 @@ func TestNotFoundAndRedaction(t *testing.T) {
 }
 
 func TestTransportErrorRedacted(t *testing.T) {
-	// A server that was just closed refuses the connection, on whichever
-	// loopback (IPv4 or IPv6) the host has.
+	// A closed server: the connection is refused.
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 
