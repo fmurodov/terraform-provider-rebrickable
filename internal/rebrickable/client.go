@@ -12,10 +12,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const DefaultBaseURL = "https://rebrickable.com/api/v3"
+
+// DefaultInterval keeps requests under the API's limit of one a second.
+// Rebrickable blocks an IP that keeps hitting the limit.
+const DefaultInterval = 1100 * time.Millisecond
 
 // ErrNotFound is returned when the API answers 404.
 var ErrNotFound = errors.New("not found")
@@ -28,6 +33,11 @@ type Client struct {
 	UserAgent  string
 	// MaxRetries is how often a throttled (429) request is retried.
 	MaxRetries int
+	// Interval is the minimum time between requests, shared by all callers.
+	Interval time.Duration
+
+	mu   sync.Mutex
+	next time.Time // earliest time of the next request
 }
 
 func New(apiKey, userAgent string) *Client {
@@ -37,6 +47,7 @@ func New(apiKey, userAgent string) *Client {
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 		UserAgent:  userAgent,
 		MaxRetries: 8,
+		Interval:   DefaultInterval,
 	}
 }
 
@@ -149,6 +160,9 @@ func setForm(s SetListSet) url.Values {
 // second.
 func (c *Client) do(ctx context.Context, method, path string, form url.Values, out any) error {
 	for attempt := 0; ; attempt++ {
+		if err := c.pace(ctx); err != nil {
+			return err
+		}
 		var body io.Reader
 		if form != nil {
 			body = strings.NewReader(form.Encode())
@@ -181,14 +195,12 @@ func (c *Client) do(ctx context.Context, method, path string, form url.Values, o
 
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < c.MaxRetries:
-			if err := sleep(ctx, retryAfter(resp, attempt)); err != nil {
-				return err
-			}
+			c.delay(retryAfter(resp, attempt))
 			continue
 		case resp.StatusCode == http.StatusNotFound:
 			return ErrNotFound
 		case resp.StatusCode >= 300:
-			return fmt.Errorf("%s %s: %s: %s", method, redact(path), resp.Status, strings.TrimSpace(string(data)))
+			return fmt.Errorf("%s %s: %s: %s", method, redact(path), resp.Status, summary(data))
 		}
 
 		if out == nil || len(data) == 0 {
@@ -199,6 +211,43 @@ func (c *Client) do(ctx context.Context, method, path string, form url.Values, o
 		}
 		return nil
 	}
+}
+
+// pace waits for this request's slot, so requests from all resources are spaced
+// at least Interval apart.
+func (c *Client) pace(ctx context.Context) error {
+	c.mu.Lock()
+	now := time.Now()
+	at := c.next
+	if at.Before(now) {
+		at = now
+	}
+	c.next = at.Add(c.Interval)
+	c.mu.Unlock()
+	return sleep(ctx, time.Until(at))
+}
+
+// delay holds back every request for d after a throttled one.
+func (c *Client) delay(d time.Duration) {
+	c.mu.Lock()
+	if at := time.Now().Add(d); at.After(c.next) {
+		c.next = at
+	}
+	c.mu.Unlock()
+}
+
+// summary keeps error messages short: Rebrickable answers blocks with an HTML page.
+func summary(data []byte) string {
+	s := strings.TrimSpace(string(data))
+	if i := strings.Index(s, "<title>"); i >= 0 {
+		if j := strings.Index(s[i:], "</title>"); j >= 0 {
+			return s[i+len("<title>") : i+j]
+		}
+	}
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
 }
 
 func retryAfter(resp *http.Response, attempt int) time.Duration {

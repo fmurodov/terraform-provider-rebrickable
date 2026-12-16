@@ -4,6 +4,7 @@ package provider
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -18,8 +19,9 @@ import (
 var _ provider.Provider = &rebrickableProvider{}
 
 type rebrickableProvider struct {
-	version string
-	baseURL string // overridden in tests
+	version  string
+	baseURL  string        // overridden in tests
+	interval time.Duration // zero in tests
 }
 
 type providerModel struct {
@@ -31,7 +33,7 @@ type providerModel struct {
 
 func New(version string) func() provider.Provider {
 	return func() provider.Provider {
-		return &rebrickableProvider{version: version, baseURL: rebrickable.DefaultBaseURL}
+		return &rebrickableProvider{version: version, baseURL: rebrickable.DefaultBaseURL, interval: rebrickable.DefaultInterval}
 	}
 }
 
@@ -84,6 +86,7 @@ func (p *rebrickableProvider) Configure(ctx context.Context, req provider.Config
 
 	client := rebrickable.New(apiKey, "terraform-provider-rebrickable/"+p.version)
 	client.BaseURL = p.baseURL
+	client.Interval = p.interval
 	client.UserToken = valueOrEnv(cfg.UserToken, "REBRICKABLE_USER_TOKEN")
 
 	username := valueOrEnv(cfg.Username, "REBRICKABLE_USERNAME")
