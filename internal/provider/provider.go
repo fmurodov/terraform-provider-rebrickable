@@ -112,6 +112,7 @@ func (p *rebrickableProvider) Resources(_ context.Context) []func() resource.Res
 func (p *rebrickableProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newSetDataSource,
+		newSetListsDataSource,
 	}
 }
 

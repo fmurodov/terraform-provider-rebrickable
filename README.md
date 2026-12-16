@@ -5,6 +5,7 @@ OpenTofu and Terraform provider for [Rebrickable](https://rebrickable.com): keep
 - `rebrickable_set_list`: a set list
 - `rebrickable_set_list_set`: a set in a list, with quantity
 - `rebrickable_set` (data source): catalog lookup
+- `rebrickable_set_lists` (data source): all your lists and sets, to spot ones not in code
 
 Docs are in [docs/](docs/).
 

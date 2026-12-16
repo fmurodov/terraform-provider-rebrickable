@@ -134,6 +134,20 @@ func (c *Client) AddSetToList(ctx context.Context, listID int64, s SetListSet) e
 
 // GetSetInList reads a set from the cached contents of its list.
 func (c *Client) GetSetInList(ctx context.Context, listID int64, setNum string) (*SetListSet, error) {
+	sets, err := c.SetsInList(ctx, listID)
+	if err != nil {
+		return nil, err
+	}
+	s, ok := sets[setNum]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &s, nil
+}
+
+// SetsInList returns the cached contents of a list by set number. Callers must
+// not change the map.
+func (c *Client) SetsInList(ctx context.Context, listID int64) (map[string]SetListSet, error) {
 	l := c.listContents(listID)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -141,14 +155,25 @@ func (c *Client) GetSetInList(ctx context.Context, listID int64, setNum string) 
 		l.sets, l.err = c.getSetsInList(ctx, listID)
 		l.loaded = l.err == nil || errors.Is(l.err, ErrNotFound)
 	}
-	if l.err != nil {
-		return nil, l.err
+	return l.sets, l.err
+}
+
+// ListSetLists returns all set lists of the user.
+func (c *Client) ListSetLists(ctx context.Context) ([]SetList, error) {
+	var lists []SetList
+	for page := 1; ; page++ {
+		var out struct {
+			Next    *string   `json:"next"`
+			Results []SetList `json:"results"`
+		}
+		if err := c.do(ctx, http.MethodGet, c.userPath("/setlists/?page_size=1000&page="+strconv.Itoa(page)), nil, &out); err != nil {
+			return nil, err
+		}
+		lists = append(lists, out.Results...)
+		if out.Next == nil {
+			return lists, nil
+		}
 	}
-	s, ok := l.sets[setNum]
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return &s, nil
 }
 
 func (c *Client) getSetsInList(ctx context.Context, listID int64) (map[string]SetListSet, error) {
