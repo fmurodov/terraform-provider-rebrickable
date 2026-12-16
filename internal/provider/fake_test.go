@@ -105,6 +105,12 @@ func (f *fakeAPI) setLists(w http.ResponseWriter, r *http.Request, p []string) {
 		delete(f.lists, id)
 		delete(f.sets, id)
 		w.WriteHeader(http.StatusNoContent)
+	case len(p) == 2 && r.Method == http.MethodGet:
+		results := []*rebrickable.SetListSet{}
+		for _, s := range f.sets[id] {
+			results = append(results, s)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"count": len(results), "next": nil, "results": results})
 	case len(p) == 2 && r.Method == http.MethodPost:
 		num := r.PostForm.Get("set_num")
 		if _, exists := f.sets[id][num]; !exists {

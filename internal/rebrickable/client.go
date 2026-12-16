@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,8 +37,18 @@ type Client struct {
 	// Interval is the minimum time between requests, shared by all callers.
 	Interval time.Duration
 
-	mu   sync.Mutex
-	next time.Time // earliest time of the next request
+	mu    sync.Mutex
+	next  time.Time               // earliest time of the next request
+	lists map[int64]*listContents // set list contents, read once per run
+}
+
+// listContents caches the sets of one set list, so reading every set in a list
+// costs one request instead of one per set.
+type listContents struct {
+	mu     sync.Mutex
+	loaded bool
+	err    error
+	sets   map[string]SetListSet
 }
 
 func New(apiKey, userAgent string) *Client {
@@ -109,26 +120,85 @@ func (c *Client) UpdateSetList(ctx context.Context, id int64, name string, isBui
 }
 
 func (c *Client) DeleteSetList(ctx context.Context, id int64) error {
+	defer c.forget(id)
 	return c.do(ctx, http.MethodDelete, c.setListPath(id), nil, nil)
 }
 
 // AddSetToList adds a set; the API leaves a set that is already in the list as it is.
 func (c *Client) AddSetToList(ctx context.Context, listID int64, s SetListSet) error {
+	defer c.forget(listID)
 	form := setForm(s)
 	form.Set("set_num", s.Set.SetNum)
 	return c.do(ctx, http.MethodPost, c.setListPath(listID)+"sets/", form, nil)
 }
 
+// GetSetInList reads a set from the cached contents of its list.
 func (c *Client) GetSetInList(ctx context.Context, listID int64, setNum string) (*SetListSet, error) {
-	var out SetListSet
-	return &out, c.do(ctx, http.MethodGet, c.setInListPath(listID, setNum), nil, &out)
+	l := c.listContents(listID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.loaded {
+		l.sets, l.err = c.getSetsInList(ctx, listID)
+		l.loaded = l.err == nil || errors.Is(l.err, ErrNotFound)
+	}
+	if l.err != nil {
+		return nil, l.err
+	}
+	s, ok := l.sets[setNum]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &s, nil
+}
+
+func (c *Client) getSetsInList(ctx context.Context, listID int64) (map[string]SetListSet, error) {
+	sets := map[string]SetListSet{}
+	for page := 1; ; page++ {
+		var out struct {
+			Next    *string      `json:"next"`
+			Results []SetListSet `json:"results"`
+		}
+		path := c.setListPath(listID) + "sets/?page_size=1000&page=" + strconv.Itoa(page)
+		if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+			return nil, err
+		}
+		for _, s := range out.Results {
+			sets[s.Set.SetNum] = s
+		}
+		if out.Next == nil {
+			return sets, nil
+		}
+	}
+}
+
+func (c *Client) listContents(listID int64) *listContents {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lists == nil {
+		c.lists = map[int64]*listContents{}
+	}
+	l, ok := c.lists[listID]
+	if !ok {
+		l = &listContents{}
+		c.lists[listID] = l
+	}
+	return l
+}
+
+// forget drops a list's cached contents after a change to it.
+func (c *Client) forget(listID int64) {
+	c.mu.Lock()
+	delete(c.lists, listID)
+	c.mu.Unlock()
 }
 
 func (c *Client) UpdateSetInList(ctx context.Context, listID int64, s SetListSet) error {
+	defer c.forget(listID)
 	return c.do(ctx, http.MethodPut, c.setInListPath(listID, s.Set.SetNum), setForm(s), nil)
 }
 
 func (c *Client) RemoveSetFromList(ctx context.Context, listID int64, setNum string) error {
+	defer c.forget(listID)
 	return c.do(ctx, http.MethodDelete, c.setInListPath(listID, setNum), nil, nil)
 }
 
@@ -195,7 +265,7 @@ func (c *Client) do(ctx context.Context, method, path string, form url.Values, o
 
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < c.MaxRetries:
-			c.delay(retryAfter(resp, attempt))
+			c.delay(retryAfter(resp, data, attempt))
 			continue
 		case resp.StatusCode == http.StatusNotFound:
 			return ErrNotFound
@@ -250,8 +320,15 @@ func summary(data []byte) string {
 	return s
 }
 
-func retryAfter(resp *http.Response, attempt int) time.Duration {
+// throttled matches the wait in a 429 detail such as "Expected available in 3 seconds".
+var throttled = regexp.MustCompile(`available in (\d+) second`)
+
+func retryAfter(resp *http.Response, data []byte, attempt int) time.Duration {
 	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
+		return time.Duration(s)*time.Second + 100*time.Millisecond
+	}
+	if m := throttled.FindSubmatch(data); m != nil {
+		s, _ := strconv.Atoi(string(m[1]))
 		return time.Duration(s)*time.Second + 100*time.Millisecond
 	}
 	return time.Duration(1<<min(attempt, 5)) * time.Second

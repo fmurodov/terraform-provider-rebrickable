@@ -43,7 +43,8 @@ Credentials come from the environment:
 - `REBRICKABLE_USER_TOKEN`, or `REBRICKABLE_USERNAME` and `REBRICKABLE_PASSWORD` to get one at start
 
 Existing lists and sets are adopted with `import` blocks (see the docs).
-The API allows one request a second, so the provider spaces all requests 1.1 s apart: a plan takes about a second per resource.
+The API allows one request a second, so the provider spaces all requests 1.1 s apart.
+It reads each set list in one go, so a plan takes a few seconds per list, not per set.
 
 ## Development
 
@@ -56,3 +57,5 @@ golangci-lint run
 To try a local build, point a `dev_overrides` block in `~/.tofurc` at `go install`'s output.
 
 Releases: push a `v*` tag; GoReleaser builds and signs them.
+
+Data comes from [Rebrickable](https://rebrickable.com); this project is not affiliated with Rebrickable or the LEGO Group.
