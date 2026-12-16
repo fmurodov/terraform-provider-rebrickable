@@ -43,7 +43,7 @@ Credentials come from the environment:
 - `REBRICKABLE_USER_TOKEN`, or `REBRICKABLE_USERNAME` and `REBRICKABLE_PASSWORD` to get one at start
 
 Existing lists and sets are adopted with `import` blocks (see the docs).
-The API allows about one request a second; throttled requests are retried.
+The API allows one request a second, so the provider spaces all requests 1.1 s apart: a plan takes about a second per resource.
 
 ## Development
 

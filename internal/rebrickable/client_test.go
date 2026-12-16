@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestRetriesWhenThrottled(t *testing.T) {
@@ -24,6 +26,7 @@ func TestRetriesWhenThrottled(t *testing.T) {
 
 	c := New("k", "test")
 	c.BaseURL = srv.URL
+	c.Interval = 0
 	s, err := c.GetSet(context.Background(), "42116-1")
 	if err != nil || s.Name != "Skid Steer Loader" || calls != 3 {
 		t.Fatalf("got %+v, %v after %d calls", s, err, calls)
@@ -41,6 +44,7 @@ func TestNotFoundAndRedaction(t *testing.T) {
 
 	c := New("k", "test")
 	c.BaseURL = srv.URL
+	c.Interval = 0
 	c.UserToken = "secret-token"
 
 	if _, err := c.GetSetList(context.Background(), 1); !errors.Is(err, ErrNotFound) {
@@ -48,6 +52,51 @@ func TestNotFoundAndRedaction(t *testing.T) {
 	}
 	_, err := c.GetSetList(context.Background(), 2)
 	if err == nil || err.Error() != "GET /users/***/setlists/2/: 500 Internal Server Error: boom" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRequestsArePaced(t *testing.T) {
+	var mu sync.Mutex
+	var times []time.Time
+	srv := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+
+	c := New("k", "test")
+	c.BaseURL = srv.URL
+	c.Interval = 50 * time.Millisecond
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = c.GetSet(context.Background(), "42116-1")
+		}()
+	}
+	wg.Wait()
+
+	for i := 1; i < len(times); i++ {
+		if gap := times[i].Sub(times[i-1]); gap < 40*time.Millisecond {
+			t.Fatalf("requests %d and %d only %v apart", i-1, i, gap)
+		}
+	}
+}
+
+func TestHTMLErrorIsShort(t *testing.T) {
+	srv := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("<!doctype html><html><head><title>Request blocked | Rebrickable</title><style>x</style></head></html>"))
+	}))
+
+	c := New("k", "test")
+	c.BaseURL = srv.URL
+	c.Interval = 0
+	_, err := c.GetSet(context.Background(), "42116-1")
+	if err == nil || err.Error() != "GET /lego/sets/42116-1/: 403 Forbidden: Request blocked | Rebrickable" {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
