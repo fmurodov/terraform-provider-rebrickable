@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"os"
 	"regexp"
 	"testing"
 
@@ -121,4 +122,58 @@ resource "rebrickable_set_list_set" "loader" {
 			ExpectError: regexp.MustCompile(`at least 1`),
 		}},
 	})
+}
+
+func TestSetListsDataSource(t *testing.T) {
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(t),
+		Steps: []resource.TestStep{
+			{
+				Config: providerConfig + `
+resource "rebrickable_set_list" "owned" {
+  name = "Owned"
+}
+
+resource "rebrickable_set_list_set" "loader" {
+  list_id  = rebrickable_set_list.owned.id
+  set_num  = "42116-1"
+  quantity = 2
+}
+`,
+			},
+			{
+				Config: providerConfig + `
+resource "rebrickable_set_list" "owned" {
+  name = "Owned"
+}
+
+resource "rebrickable_set_list_set" "loader" {
+  list_id  = rebrickable_set_list.owned.id
+  set_num  = "42116-1"
+  quantity = 2
+}
+
+` + readExample(t, "data-sources/rebrickable_set_lists/data-source.tf"),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue("data.rebrickable_set_lists.all", tfjsonpath.New("lists"), knownvalue.ListExact([]knownvalue.Check{
+						knownvalue.ObjectExact(map[string]knownvalue.Check{
+							"id":           knownvalue.Int64Exact(101),
+							"name":         knownvalue.StringExact("Owned"),
+							"is_buildable": knownvalue.Bool(true),
+							"sets":         knownvalue.MapExact(map[string]knownvalue.Check{"42116-1": knownvalue.Int64Exact(2)}),
+						}),
+					})),
+				},
+			},
+		},
+	})
+}
+
+func readExample(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../examples/" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

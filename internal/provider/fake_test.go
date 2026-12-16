@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,6 +79,16 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeAPI) setLists(w http.ResponseWriter, r *http.Request, p []string) {
+	if len(p) == 0 && r.Method == http.MethodGet {
+		results := []*rebrickable.SetList{}
+		for id, l := range f.lists {
+			l.NumSets = int64(len(f.sets[id]))
+			results = append(results, l)
+		}
+		sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+		writeJSON(w, http.StatusOK, map[string]any{"count": len(results), "next": nil, "results": results})
+		return
+	}
 	if len(p) == 0 && r.Method == http.MethodPost {
 		f.nextID++
 		l := &rebrickable.SetList{ID: f.nextID, Name: r.PostForm.Get("name"), IsBuildable: r.PostForm.Get("is_buildable") != "false"}
