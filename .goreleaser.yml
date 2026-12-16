@@ -33,6 +33,4 @@ release:
     - glob: terraform-registry-manifest.json
       name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
 changelog:
-  use: github
-  filters:
-    exclude: ["^Merge ", "(?i)^bump "]
+  use: github-native # merged PRs with @authors, no commit emails
