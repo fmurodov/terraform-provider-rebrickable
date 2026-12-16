@@ -101,6 +101,55 @@ func TestHTMLErrorIsShort(t *testing.T) {
 	}
 }
 
+func TestListReadOnce(t *testing.T) {
+	calls := 0
+	srv := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch {
+		case r.Method == http.MethodPut:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Query().Get("page") == "1":
+			_, _ = w.Write([]byte(`{"next":"x","results":[{"list_id":7,"quantity":2,"set":{"set_num":"42116-1"}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"next":null,"results":[{"list_id":7,"quantity":1,"set":{"set_num":"60205-1"}}]}`))
+		}
+	}))
+
+	c := New("k", "test")
+	c.BaseURL = srv.URL
+	c.Interval = 0
+	c.UserToken = "t"
+	ctx := context.Background()
+
+	if s, err := c.GetSetInList(ctx, 7, "42116-1"); err != nil || s.Quantity != 2 {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	if s, err := c.GetSetInList(ctx, 7, "60205-1"); err != nil || s.Quantity != 1 {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	if _, err := c.GetSetInList(ctx, 7, "10281-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("want 2 requests (two pages), got %d", calls)
+	}
+
+	// A change to the list drops the cache.
+	if err := c.UpdateSetInList(ctx, 7, SetListSet{Quantity: 3, Set: Set{SetNum: "42116-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetSetInList(ctx, 7, "42116-1"); err != nil || calls != 5 {
+		t.Fatalf("want a fresh read after the update, %v after %d requests", err, calls)
+	}
+}
+
+func TestThrottleDetail(t *testing.T) {
+	resp := &http.Response{Header: http.Header{}}
+	if d := retryAfter(resp, []byte(`{"detail":"Request was throttled. Expected available in 3 seconds."}`), 0); d != 3100*time.Millisecond {
+		t.Fatalf("got %v", d)
+	}
+}
+
 func TestTransportErrorRedacted(t *testing.T) {
 	c := New("k", "test")
 	c.BaseURL = "http://[::1]:1"
